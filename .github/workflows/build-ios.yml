@@ -1,0 +1,48 @@
+name: Build iPhone IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare Xcode project
+        run: |
+          xcodebuild -version
+          python3 scripts/icon.py
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          xcodegen generate
+      - name: Compile native iOS app (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project NeonRift.xcodeproj -scheme NeonRift -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$PWD/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build | tee xcodebuild.log
+      - name: Package and inspect IPA
+        run: |
+          set -euxo pipefail
+          APP="$PWD/build/Build/Products/Release-iphoneos/NeonRift.app"
+          test -f "$APP/NeonRift"
+          file "$APP/NeonRift"
+          lipo -archs "$APP/NeonRift" | grep arm64
+          plutil -lint "$APP/Info.plist"
+          mkdir -p dist/Payload
+          ditto "$APP" dist/Payload/NeonRift.app
+          (cd dist && /usr/bin/zip -qr NeonRift.ipa Payload)
+          unzip -t dist/NeonRift.ipa
+      - name: Downloadable IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeonRift-IPA
+          path: dist/NeonRift.ipa
+          if-no-files-found: error
+      - name: Build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: xcodebuild.log
+          if-no-files-found: ignore
